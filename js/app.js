@@ -83,6 +83,7 @@ function defaultState() {
 }
 
 let state = defaultState();
+let cloudQuestions = [];
 let session = {
   subject: null,
   questions: [],
@@ -126,10 +127,17 @@ function saveState() {
   try {
     localStorage.setItem(storageKey(currentUserId), JSON.stringify(state));
   } catch {}
+  if (typeof salvarProgressoNuvem === "function") {
+    salvarProgressoNuvem(currentUserId, state);
+  }
 }
 
 function getAllQuestions() {
-  return [...BASE_QUESTIONS, ...(state.customQuestions || [])];
+  return [
+    ...BASE_QUESTIONS,
+    ...cloudQuestions,
+    ...(state.customQuestions || []),
+  ];
 }
 
 function getRoleIndex(xp = state.xp) {
@@ -180,10 +188,19 @@ function switchView(id) {
   if (map[id]) document.getElementById(map[id])?.classList.add("active");
 }
 
-function enterAppWithUser(id) {
+async function enterAppWithUser(id) {
   currentUserId = id.trim().toUpperCase();
   localStorage.setItem("cc_rpg_active_id", currentUserId);
   loadState();
+
+  if (typeof carregarProgressoNuvem === "function") {
+    const cloudState = await carregarProgressoNuvem(currentUserId);
+    if (cloudState) {
+      state = { ...defaultState(), ...cloudState };
+      localStorage.setItem(storageKey(currentUserId), JSON.stringify(state));
+    }
+  }
+
   updateCareerBanner();
   renderSubjectsGrid();
 
@@ -1018,6 +1035,16 @@ function initApp() {
     navigator.clipboard?.writeText(currentUserId);
     showToast("ID copiado!");
   });
+
+  if (typeof carregarQuestoesNuvem === "function") {
+    carregarQuestoesNuvem().then((qs) => {
+      if (qs.length > 0) {
+        cloudQuestions = qs;
+        updateCareerBanner();
+        renderSubjectsGrid();
+      }
+    });
+  }
 
   switchView("viewAuth");
 }

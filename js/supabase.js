@@ -1,0 +1,41 @@
+const SUPABASE_URL =
+  "NEXT_PUBLIC_SUPABASE_URL=https://jrgfnircytvwggibssha.supabase.co";
+const SUPABASE_KEY =
+  "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_2d-NkjnUnoFGkEsMMufdAA_QlTXcjx4";
+
+const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+async function salvarProgressoNuvem(userId, state) {
+  if (!userId || !supabaseClient) return;
+  await supabaseClient.from("user_progress").upsert({
+    user_id: userId,
+    state,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+async function carregarProgressoNuvem(userId) {
+  if (!userId || !supabaseClient) return null;
+  const { data, error } = await supabaseClient
+    .from("user_progress")
+    .select("state")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data.state;
+}
+
+async function carregarQuestoesNuvem() {
+  if (!supabaseClient) return [];
+  const { data, error } = await supabaseClient.from("questions").select("*");
+  if (error || !data) return [];
+  return data.map((q) => ({
+    id: q.id,
+    subjectId: q.subject_id,
+    text: q.text,
+    options: q.options,
+    answer: q.answer,
+    hint: q.hint,
+    summary: q.summary,
+  }));
+}
