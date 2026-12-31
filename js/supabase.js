@@ -1,17 +1,18 @@
-const SUPABASE_URL =
-  "NEXT_PUBLIC_SUPABASE_URL=https://jrgfnircytvwggibssha.supabase.co";
-const SUPABASE_KEY =
-  "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_2d-NkjnUnoFGkEsMMufdAA_QlTXcjx4";
+const SUPABASE_URL = "https://jrgfnircytvwggibssha.supabase.co";
+const SUPABASE_KEY = "sb_publishable_2d-NkjnUnoFGkEsMMufdAA_QlTXcjx4";
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 async function salvarProgressoNuvem(userId, state) {
   if (!userId || !supabaseClient) return;
-  await supabaseClient.from("user_progress").upsert({
+  const { error } = await supabaseClient.from("user_progress").upsert({
     user_id: userId,
     state,
     updated_at: new Date().toISOString(),
   });
+  if (error) {
+    console.error("Erro ao salvar no Supabase:", error);
+  }
 }
 
 async function carregarProgressoNuvem(userId) {
