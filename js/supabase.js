@@ -1,5 +1,6 @@
 const SUPABASE_URL = "https://jrgfnircytvwggibssha.supabase.co";
-const SUPABASE_KEY = "sb_publishable_2d-NkjnUnoFGkEsMMufdAA_QlTXcjx4";
+const SUPABASE_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpyZ2ZuaXJjeXR2d2dnaWJzc2hhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg3MjQ0NzksImV4cCI6MjExNDMwMDQ3OX0.4Hp2wmGyB6qqlds0sUdc0Qkh-6VoOfhU-DTed7CSsMc";
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
