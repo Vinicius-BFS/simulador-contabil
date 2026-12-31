@@ -220,8 +220,8 @@
                   class="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed"
                 >
                   <strong>⚠️ Atenção — Guarde este código!</strong><br />
-                  Anote ou salve este ID (e mantenha os dados do navegador) para
-                  continuar de onde parou nos próximos acessos.
+                  Anote ou salve este ID para continuar de onde parou nos
+                  próximos acessos.
                   <strong
                     >Cole ou digite o código no campo abaixo para
                     entrar.</strong
@@ -345,31 +345,51 @@
 
       <!-- 2. ESCRITÓRIO (HOME) -->
       <section id="viewHome" class="view hidden">
-        <div
-          id="phaseMapBox"
-          class="card mb-6 bg-gradient-to-r from-slate-900 to-slate-800 text-white border-0"
-        ></div>
-
-        <div
-          class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-5"
-        >
-          <div>
-            <h2
-              class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight"
-            >
-              Setores do Escritório
-            </h2>
-            <p class="text-sm text-slate-500 mt-0.5">
-              Escolha uma disciplina para iniciar o Caso do Dia (5 questões no
-              estilo FGV/Consulplan).
-            </p>
+        <!-- ALTERAÇÃO: Seletor de Modo (Trilha RPG vs. Livre SaaS) -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div
+            class="inline-flex rounded-xl bg-slate-200/80 p-1 text-xs font-bold"
+          >
+            <button id="btnModeTrail" class="mode-switch active">
+              🗺️ Modo Trilha (RPG)
+            </button>
+            <button id="btnModeFree" class="mode-switch">
+              ⚡ Modo Livre (SaaS)
+            </button>
           </div>
+          <span id="modeHintText" class="text-xs text-slate-500">
+            Siga a trilha em ordem para desbloquear cada fase.
+          </span>
         </div>
 
-        <div
-          id="subjectsGrid"
-          class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"
-        ></div>
+        <!-- ALTERAÇÃO: Container do Mapa de Mundo / Trilha de Fases -->
+        <div id="worldTrailView" class="world-map mb-8">
+          <div id="phaseMapBox"></div>
+        </div>
+
+        <!-- ALTERAÇÃO: Seção de Disciplinas (SaaS) -->
+        <div id="freeSaasSection">
+          <div
+            class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-5"
+          >
+            <div>
+              <h2
+                class="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight"
+              >
+                Setores do Escritório
+              </h2>
+              <p class="text-sm text-slate-500 mt-0.5">
+                Escolha uma disciplina para iniciar o Caso do Dia (5 questões no
+                estilo FGV/Consulplan).
+              </p>
+            </div>
+          </div>
+
+          <div
+            id="subjectsGrid"
+            class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"
+          ></div>
+        </div>
       </section>
 
       <!-- 3. BRIEFING -->
@@ -698,7 +718,7 @@
         </div>
         <p class="text-xs text-slate-500 mb-3">
           Guarde este código para entrar novamente nos próximos acessos. Ele
-          fica salvo neste navegador.
+          fica salvo na nuvem e neste navegador.
         </p>
         <div
           class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between mb-4"
@@ -816,6 +836,8 @@
       id="toast"
       class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg"
     ></div>
+
+    <!-- ALTERAÇÃO: Ordem correta dos scripts com Supabase -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="js/data.js"></script>
     <script src="js/supabase.js"></script>

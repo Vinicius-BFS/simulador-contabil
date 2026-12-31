@@ -50,6 +50,46 @@ function applyPrefs(prefs) {
 let currentUserId = localStorage.getItem("cc_rpg_active_id") || null;
 let pendingGeneratedId = null;
 
+// >>> ALTERAÇÃO: Controle de visualização (trail = RPG | free = SaaS) <<<
+let appMode = localStorage.getItem("cc_rpg_mode") || "trail";
+
+// >>> ALTERAÇÃO: Critério mínimo de 60% de acerto para avançar na trilha <<<
+const MIN_PASS_PCT = 60;
+
+function setAppMode(mode) {
+  appMode = mode === "free" ? "free" : "trail";
+  localStorage.setItem("cc_rpg_mode", appMode);
+
+  const btnTrail = document.getElementById("btnModeTrail");
+  const btnFree = document.getElementById("btnModeFree");
+  const trailView = document.getElementById("worldTrailView");
+  const freeSection = document.getElementById("freeSaasSection");
+  const hint = document.getElementById("modeHintText");
+
+  if (btnTrail) btnTrail.classList.toggle("active", appMode === "trail");
+  if (btnFree) btnFree.classList.toggle("active", appMode === "free");
+
+  if (trailView) {
+    trailView.classList.toggle("hidden", appMode === "free");
+  }
+  if (freeSection) {
+    freeSection.classList.remove("hidden");
+  }
+
+  if (hint) {
+    hint.textContent =
+      appMode === "trail"
+        ? "Siga a trilha em ordem (mín. 60% de acerto) para desbloquear cada fase."
+        : "Modo Livre (SaaS) ativo: todas as abas e disciplinas estão liberadas.";
+  }
+
+  showToast(
+    appMode === "trail"
+      ? "🗺️ Modo Trilha (RPG) ativado!"
+      : "⚡ Modo Livre (SaaS) ativado — tudo liberado!",
+  );
+}
+
 function generateFriendlyId() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
@@ -77,6 +117,10 @@ function defaultState() {
       drillsDone: 0,
       simuladosDone: 0,
       bestSimuladoPct: 0,
+      // >>> ALTERAÇÃO: melhores percentuais por etapa para a trava de 60% <<<
+      bestCasePct: 0,
+      bestDrillPct: 0,
+      bestProjectPct: 0,
       studyDays: [new Date().toISOString().slice(0, 10)],
     },
   };
@@ -94,9 +138,17 @@ let session = {
   isSimulado: false,
 };
 let activeLibrarySubjectId = "geral";
-let drillSession = { items: [], idx: 0, selectedTokens: [] };
+// >>> ALTERAÇÃO: contadores de acerto/erro nas sessões de Treino e Projeto <<<
+let drillSession = {
+  items: [],
+  idx: 0,
+  selectedTokens: [],
+  correct: 0,
+  total: 0,
+};
 let activeProject = null;
 let activeProjectStep = 0;
+let activeProjectErrors = 0;
 let simuladoTimer = null;
 
 function storageKey(id) {
@@ -115,6 +167,7 @@ function loadState() {
   } catch {
     state = defaultState();
   }
+  state.metrics = { ...defaultState().metrics, ...(state.metrics || {}) };
   const today = new Date().toISOString().slice(0, 10);
   if (!state.metrics.studyDays.includes(today)) {
     state.metrics.studyDays.push(today);
@@ -162,7 +215,8 @@ function showToast(msg) {
   if (!t) return;
   t.textContent = msg;
   t.classList.remove("hidden");
-  setTimeout(() => t.classList.add("hidden"), 2600);
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.add("hidden"), 2600);
 }
 
 function switchView(id) {
@@ -188,26 +242,34 @@ function switchView(id) {
   if (map[id]) document.getElementById(map[id])?.classList.add("active");
 }
 
-async function enterAppWithUser(id) {
+// >>> ALTERAÇÃO: enterAppWithUser prioriza estado da nuvem e pula viewIntro se já visto <<<
+async function enterAppWithUser(id, preloadedCloudState = null) {
   currentUserId = id.trim().toUpperCase();
   localStorage.setItem("cc_rpg_active_id", currentUserId);
   loadState();
 
-  if (typeof carregarProgressoNuvem === "function") {
-    const cloudState = await carregarProgressoNuvem(currentUserId);
-    if (cloudState) {
-      state = { ...defaultState(), ...cloudState };
-      localStorage.setItem(storageKey(currentUserId), JSON.stringify(state));
-    }
+  let cloudState = preloadedCloudState;
+  if (!cloudState && typeof carregarProgressoNuvem === "function") {
+    cloudState = await carregarProgressoNuvem(currentUserId);
   }
 
+  if (cloudState) {
+    state = {
+      ...defaultState(),
+      ...cloudState,
+      metrics: { ...defaultState().metrics, ...(cloudState.metrics || {}) },
+    };
+    localStorage.setItem(storageKey(currentUserId), JSON.stringify(state));
+  }
+
+  setAppMode(appMode);
   updateCareerBanner();
   renderSubjectsGrid();
 
   const introIdEl = document.getElementById("introUserId");
   if (introIdEl) introIdEl.textContent = currentUserId;
 
-  switchView("viewIntro");
+  switchView(state.introSeen ? "viewHome" : "viewIntro");
 }
 
 function performLogout() {
@@ -263,28 +325,105 @@ function updateCareerBanner() {
 /* =========================================================
    ESCRITÓRIO (HOME, BRIEFING, QUIZ)
 ========================================================= */
+// >>> ALTERAÇÃO: Status da trilha obrigatória com critério de 60% <<<
+function getTrailStatus() {
+  const bestCase = state.metrics.bestCasePct || 0;
+  const bestDrill = state.metrics.bestDrillPct || 0;
+  const bestProj = state.metrics.bestProjectPct || 0;
+  const bestSim = state.metrics.bestSimuladoPct || 0;
+
+  const doneCases = state.casesSolved >= 1 && bestCase >= MIN_PASS_PCT;
+  const doneDrill = state.metrics.drillsDone >= 1 && bestDrill >= MIN_PASS_PCT;
+  const doneProj =
+    state.completedProjects.length >= 1 && bestProj >= MIN_PASS_PCT;
+  const doneSim = state.metrics.simuladosDone >= 1 && bestSim >= 50;
+
+  return {
+    doneCases,
+    doneDrill,
+    doneProj,
+    doneSim,
+    bestCase,
+    bestDrill,
+    bestProj,
+    bestSim,
+  };
+}
+
 function renderPhaseMap() {
   const box = document.getElementById("phaseMapBox");
   if (!box) return;
-  const rIdx = getRoleIndex();
-  const doneCases = state.casesSolved > 0;
-  const doneDrill = state.metrics.drillsDone > 0;
-  const doneProj = state.completedProjects.length > 0;
-  const doneSim = state.metrics.simuladosDone > 0;
+  const {
+    doneCases,
+    doneDrill,
+    doneProj,
+    doneSim,
+    bestCase,
+    bestDrill,
+    bestProj,
+    bestSim,
+  } = getTrailStatus();
+
+  const steps = [
+    {
+      label: "1. Escritório",
+      sub: `Meta: ${MIN_PASS_PCT}% • Melhor: ${bestCase}%`,
+      unlocked: true,
+      done: doneCases,
+      action:
+        "document.getElementById('freeSaasSection').scrollIntoView({behavior:'smooth'})",
+    },
+    {
+      label: "2. Treino Rápido",
+      sub: `Meta: ${MIN_PASS_PCT}% • Melhor: ${bestDrill}%`,
+      unlocked: doneCases,
+      done: doneDrill,
+      action: "exitDrillToMenu();switchView('viewDrill')",
+    },
+    {
+      label: "3. Modo Projeto",
+      sub: `Meta: ${MIN_PASS_PCT}% • Melhor: ${bestProj}%`,
+      unlocked: doneDrill,
+      done: doneProj,
+      action: "renderProject();switchView('viewProject')",
+    },
+    {
+      label: "4. Simulado CRC",
+      sub: `Corte: 50% • Melhor: ${bestSim}%`,
+      unlocked: doneProj,
+      done: doneSim,
+      action: "renderSimuladoMenu();switchView('viewSimulado')",
+    },
+  ];
 
   box.innerHTML = `
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div>
-        <div class="text-xs uppercase tracking-wider text-emerald-400 font-bold">Missões da Fase Atual</div>
-        <div class="font-bold text-lg">${ROLES[rIdx].name} → ${ROLES[rIdx + 1]?.name || "Mestra do CRC"}</div>
-      </div>
-      <span class="text-xs text-slate-300">Complete as 4 frentes para evoluir mais rápido</span>
+    <div class="mb-4">
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-bold">🗺️ Trilha da Jornada (Estilo Mundo)</div>
+      <div class="font-bold text-lg sm:text-xl">Alcance ${MIN_PASS_PCT}% de acerto em cada fase para liberar a próxima</div>
     </div>
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-      <div class="p-2.5 rounded-xl bg-white/10">${doneCases ? "✅" : "⏳"} Escritório (Casos)</div>
-      <button onclick="switchView('viewDrill')" class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-left">${doneDrill ? "✅" : "⏳"} Treino Rápido</button>
-      <button onclick="renderProject();switchView('viewProject')" class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-left">${doneProj ? "✅" : "⏳"} Projeto Prático</button>
-      <button onclick="renderSimuladoMenu();switchView('viewSimulado')" class="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-left">${doneSim ? "✅" : "⏳"} Simulado CRC</button>
+    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3">
+      ${steps
+        .map((st, idx) => {
+          const isCurrent = st.unlocked && !st.done;
+          return `
+        <button
+          ${st.unlocked ? `onclick="${st.action}"` : "disabled"}
+          class="trail-node flex-1 border text-left ${
+            st.done
+              ? "unlocked bg-emerald-500/20 border-emerald-400 text-white"
+              : isCurrent
+                ? "unlocked current bg-white/15 border-emerald-300 hover:bg-white/25 text-white"
+                : "bg-slate-900/50 border-slate-700 text-slate-400 opacity-60 cursor-not-allowed"
+          }"
+        >
+          <div class="text-xl mb-1">${st.done ? "✅" : isCurrent ? "▶️" : "🔒"}</div>
+          <div class="font-bold text-sm">${st.label}</div>
+          <div class="text-[11px] opacity-80">${st.sub}</div>
+        </button>
+        ${idx < steps.length - 1 ? `<div class="hidden sm:block text-emerald-400 font-bold text-xl text-center">→</div>` : ""}
+      `;
+        })
+        .join("")}
     </div>
   `;
 }
@@ -470,8 +609,8 @@ function finishQuiz() {
     simuladoTimer = null;
   }
   const total = session.questions.length;
-  const pct = Math.round((session.correct / total) * 100);
-  const passPct = session.isSimulado ? 50 : 60;
+  const pct = total > 0 ? Math.round((session.correct / total) * 100) : 0;
+  const passPct = session.isSimulado ? 50 : MIN_PASS_PCT;
   const passed = pct >= passPct;
   const xpEarned = session.correct * 20 + (passed ? 30 : 10);
 
@@ -482,6 +621,10 @@ function finishQuiz() {
       state.metrics.bestSimuladoPct = pct;
   } else {
     state.casesSolved++;
+    // >>> ALTERAÇÃO: salva o melhor percentual no Escritório <<<
+    if (pct > (state.metrics.bestCasePct || 0)) {
+      state.metrics.bestCasePct = pct;
+    }
     state.warnings = passed ? 0 : state.warnings + 1;
     if (state.warnings >= 3) state.warnings = 0;
   }
@@ -500,8 +643,8 @@ function finishQuiz() {
   document.getElementById("resultXp").textContent = `+${xpEarned}`;
   document.getElementById("resultWarn").textContent = `${state.warnings}/3`;
   document.getElementById("resultMessage").textContent = passed
-    ? "Excelente desempenho! Você superou a meta e acumulou XP rumo ao próximo cargo."
-    : "Não desanime: cada erro foi salvo no Caderno de Erros com o Resumo Consolidado para revisão.";
+    ? `Excelente desempenho! Você atingiu a meta de ${passPct}% e acumulou XP rumo ao próximo cargo.`
+    : `Meta mínima: ${passPct}%. Cada erro foi salvo no Caderno de Erros com o Resumo Consolidado para revisão.`;
   switchView("viewResult");
 }
 
@@ -515,6 +658,9 @@ function startDrillSession(type) {
     items: pool.sort(() => Math.random() - 0.5),
     idx: 0,
     selectedTokens: [],
+    // >>> ALTERAÇÃO: zera contadores da sessão <<<
+    correct: 0,
+    total: pool.length,
   };
   document.getElementById("drillMenu").classList.add("hidden");
   document.getElementById("drillArena").classList.remove("hidden");
@@ -529,9 +675,21 @@ function exitDrillToMenu() {
 function renderDrillItem() {
   const arena = document.getElementById("drillArena");
   if (drillSession.idx >= drillSession.items.length) {
+    // >>> ALTERAÇÃO: valida 60% de acerto para liberar a próxima fase <<<
+    const pct =
+      drillSession.total > 0
+        ? Math.round((drillSession.correct / drillSession.total) * 100)
+        : 0;
+    const passed = pct >= MIN_PASS_PCT;
+
     state.metrics.drillsDone++;
+    if (pct > (state.metrics.bestDrillPct || 0)) {
+      state.metrics.bestDrillPct = pct;
+    }
     saveState();
-    arena.innerHTML = `<div class="card text-center"><div class="text-4xl mb-2">🔥</div><h3 class="text-xl font-bold">Treino Concluído!</h3><p class="text-sm text-slate-500 my-2">Excelente fixação de memória.</p><button onclick="exitDrillToMenu()" class="btn-primary">Voltar aos Treinos</button></div>`;
+    updateCareerBanner();
+
+    arena.innerHTML = `<div class="card text-center"><div class="text-4xl mb-2">${passed ? "🔥" : "💪"}</div><h3 class="text-xl font-bold">${passed ? "Treino Aprovado!" : "Reforce o Treino"}</h3><p class="text-sm text-slate-500 my-2">Você acertou <strong>${drillSession.correct}/${drillSession.total} (${pct}%)</strong>. ${passed ? "A próxima fase da trilha foi liberada!" : `Meta mínima para avançar: ${MIN_PASS_PCT}%.`}</p><button onclick="renderSubjectsGrid();switchView('viewHome')" class="btn-primary mr-2">Ir para a Trilha</button><button onclick="exitDrillToMenu()" class="btn-secondary">Refazer Treino</button></div>`;
     return;
   }
   const item = drillSession.items[drillSession.idx];
@@ -574,20 +732,39 @@ function toggleWbTile(token) {
     .join("");
 }
 
+// >>> ALTERAÇÃO: Erros no Treino Rápido vão para o Caderno de Erros e contam acerto <<<
 function showDrillFeedback(ok, explain) {
+  const item = drillSession.items[drillSession.idx];
   if (ok) {
     state.xp += 15;
     state.combo++;
-    saveState();
-    updateCareerBanner();
+    drillSession.correct++;
   } else {
     state.combo = 0;
-    saveState();
-    updateCareerBanner();
+    const revId = `drill_${item.type}_${drillSession.idx}`;
+    if (!state.reviewList.find((r) => r.id === revId)) {
+      state.reviewList.unshift({
+        id: revId,
+        text: `[Treino Rápido] ${item.prompt}`,
+        options: [
+          Array.isArray(item.tokens)
+            ? item.tokens.join(" → ")
+            : String(item.answer),
+        ],
+        answer: 0,
+        summary: {
+          concept: "Fixação de Conceito (Treino Rápido)",
+          memory: explain,
+        },
+      });
+    }
   }
+  saveState();
+  updateCareerBanner();
+
   document.getElementById("drillFb").innerHTML = `
     <div class="p-3 rounded-xl text-sm ${ok ? "bg-emerald-50 text-emerald-900" : "bg-rose-50 text-rose-900"}">
-      <strong>${ok ? "✅ Correto! (+15 XP)" : "❌ Quase!"}</strong> ${explain}
+      <strong>${ok ? "✅ Correto! (+15 XP)" : "❌ Salvo no Caderno de Erros!"}</strong> ${explain}
     </div>
     <button onclick="drillSession.idx++;renderDrillItem()" class="btn-primary mt-3">Próximo →</button>
   `;
@@ -644,7 +821,7 @@ function renderProject() {
               <span>${done ? "✅ Concluído" : locked ? `🔒 Exige ${ROLES[p.requiredRoleIndex].name}` : `+${p.xpReward} XP`}</span>
             </div>
             <h3 class="font-bold text-lg">${p.name}</h3>
-            <button ${locked ? "disabled" : `onclick="activeProject=PROJECTS.find(x=>x.id==='${p.id}');activeProjectStep=0;renderProject()"`} class="${locked ? "btn-ghost w-full mt-4" : "btn-primary w-full mt-4"}">
+            <button ${locked ? "disabled" : `onclick="activeProject=PROJECTS.find(x=>x.id==='${p.id}');activeProjectStep=0;activeProjectErrors=0;renderProject()"`} class="${locked ? "btn-ghost w-full mt-4" : "btn-primary w-full mt-4"}">
               ${locked ? "Suba de cargo para liberar" : done ? "Refazer Dossiê" : "Iniciar Dossiê"}
             </button>
           </div>
@@ -654,6 +831,7 @@ function renderProject() {
   `;
 }
 
+// >>> ALTERAÇÃO: Erros no Modo Projeto vão para o Caderno de Erros e contam para o % de 60% <<<
 function answerProjectStep(choice) {
   const step = activeProject.steps[activeProjectStep];
   const ok = choice === step.answer;
@@ -662,16 +840,41 @@ function answerProjectStep(choice) {
     if (activeProjectStep + 1 < activeProject.steps.length) {
       fb.innerHTML = `<div class="p-3 rounded-xl bg-emerald-50 text-emerald-900 text-sm">✅ ${step.explain}</div><button onclick="activeProjectStep++;renderProject()" class="btn-primary mt-3">Próxima Etapa →</button>`;
     } else {
+      const totalSteps = activeProject.steps.length;
+      const attempts = totalSteps + activeProjectErrors;
+      const projPct = Math.round((totalSteps / attempts) * 100);
+      const passed = projPct >= MIN_PASS_PCT;
+
       if (!state.completedProjects.includes(activeProject.id)) {
         state.completedProjects.push(activeProject.id);
         state.xp += activeProject.xpReward;
-        saveState();
-        updateCareerBanner();
       }
-      fb.innerHTML = `<div class="p-4 rounded-xl bg-emerald-50 text-emerald-900 font-semibold">🎉 Dossiê fechado com sucesso! Você ganhou +${activeProject.xpReward} XP.</div><button onclick="activeProject=null;renderProject()" class="btn-primary mt-3">Voltar à Carteira</button>`;
+      if (projPct > (state.metrics.bestProjectPct || 0)) {
+        state.metrics.bestProjectPct = projPct;
+      }
+      saveState();
+      updateCareerBanner();
+
+      fb.innerHTML = `<div class="p-4 rounded-xl ${passed ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"} font-semibold">${passed ? "🎉" : "⚠️"} Dossiê concluído com <strong>${projPct}%</strong> de aproveitamento! ${passed ? `Você ganhou +${activeProject.xpReward} XP e liberou o Simulado CRC.` : `Meta mínima: ${MIN_PASS_PCT}%. Refaça para liberar o Simulado CRC.`}</div><button onclick="activeProject=null;renderSubjectsGrid();switchView('viewHome')" class="btn-primary mt-3 mr-2">Ir para a Trilha</button><button onclick="activeProject=null;renderProject()" class="btn-secondary mt-3">Voltar à Carteira</button>`;
     }
   } else {
-    fb.innerHTML = `<div class="p-3 rounded-xl bg-rose-50 text-rose-900 text-sm">❌ Revise: ${step.explain}</div>`;
+    activeProjectErrors++;
+    const revId = `proj_${activeProject.id}_${activeProjectStep}`;
+    if (!state.reviewList.find((r) => r.id === revId)) {
+      state.reviewList.unshift({
+        id: revId,
+        text: `[Projeto: ${activeProject.name} - ${step.discipline}] ${step.text}`,
+        options: step.options,
+        answer: step.answer,
+        summary: {
+          concept: `${step.discipline} — ${step.title}`,
+          memory: step.explain,
+        },
+      });
+      saveState();
+      updateCareerBanner();
+    }
+    fb.innerHTML = `<div class="p-3 rounded-xl bg-rose-50 text-rose-900 text-sm">❌ Salvo no Caderno de Erros! Revise: ${step.explain}</div>`;
   }
 }
 
@@ -896,6 +1099,10 @@ function bindSettingsAndLogout() {
 function initApp() {
   bindSettingsAndLogout();
 
+  // >>> ALTERAÇÃO: Botões do seletor Modo Trilha (RPG) vs. Modo Livre (SaaS) <<<
+  bindClick("btnModeTrail", () => setAppMode("trail"));
+  bindClick("btnModeFree", () => setAppMode("free"));
+
   // 1) Gera um ID único e exibe com aviso (NÃO entra direto)
   bindClick("btnAuthCreateId", () => {
     if (!pendingGeneratedId) {
@@ -917,8 +1124,8 @@ function initApp() {
     showToast("ID copiado! Agora cole no campo de login.");
   });
 
-  // 2) Login exige que o ID exista no navegador
-  bindClick("btnAuthLoginId", () => {
+  // >>> ALTERAÇÃO: Login busca no Supabase primeiro antes de validar erro <<<
+  bindClick("btnAuthLoginId", async () => {
     const input = document.getElementById("authExistingIdInput");
     const errEl = document.getElementById("authErrorMsg");
     const val = input.value.trim().toUpperCase();
@@ -929,21 +1136,30 @@ function initApp() {
       return;
     }
 
-    if (!userExists(val)) {
+    errEl.classList.add("hidden");
+    showToast("Carregando seu progresso...");
+
+    const localOk = userExists(val);
+    let cloudState = null;
+    if (typeof carregarProgressoNuvem === "function") {
+      cloudState = await carregarProgressoNuvem(val);
+    }
+
+    if (!localOk && !cloudState) {
       errEl.textContent =
-        "ID não encontrado neste navegador. Clique em 'Gerar Meu ID Único' acima e use o código exibido.";
+        "ID não encontrado. Clique em 'Gerar Meu ID Único' acima para criar um novo.";
       errEl.classList.remove("hidden");
       return;
     }
 
-    errEl.classList.add("hidden");
     pendingGeneratedId = null;
     document.getElementById("generatedIdBox").classList.add("hidden");
-    enterAppWithUser(val);
+    await enterAppWithUser(val, cloudState);
     showToast(`Bem-vinda! ID carregado: ${val}`);
   });
 
   // Navegação principal
+  // >>> ALTERAÇÃO: Trava de 60% nas abas apenas quando estiver no Modo Trilha <<<
   bindClick("btnHomeBrand", () => {
     renderSubjectsGrid();
     switchView("viewHome");
@@ -953,14 +1169,32 @@ function initApp() {
     switchView("viewHome");
   });
   bindClick("tabDrill", () => {
+    if (appMode === "trail" && !getTrailStatus().doneCases) {
+      showToast(
+        `🔒 Conclua 1 Caso do Escritório com ${MIN_PASS_PCT}%+ para liberar o Treino Rápido!`,
+      );
+      return;
+    }
     exitDrillToMenu();
     switchView("viewDrill");
   });
   bindClick("tabProject", () => {
+    if (appMode === "trail" && !getTrailStatus().doneDrill) {
+      showToast(
+        `🔒 Conclua 1 Treino Rápido com ${MIN_PASS_PCT}%+ para liberar o Modo Projeto!`,
+      );
+      return;
+    }
     renderProject();
     switchView("viewProject");
   });
   bindClick("tabSimulado", () => {
+    if (appMode === "trail" && !getTrailStatus().doneProj) {
+      showToast(
+        `🔒 Conclua 1 Dossiê no Modo Projeto com ${MIN_PASS_PCT}%+ para liberar o Simulado CRC!`,
+      );
+      return;
+    }
     renderSimuladoMenu();
     switchView("viewSimulado");
   });
